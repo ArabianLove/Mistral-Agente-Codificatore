@@ -35,6 +35,38 @@ def _func_name(func) -> str:
     return ""
 
 
+def _open_mode_and_encoding(node: ast.Call):
+    """Restituisce (mode, has_encoding); mode None se non determinabile in sicurezza."""
+    args = node.args
+    if any(isinstance(a, ast.Starred) for a in args):
+        return None, False
+    if any(kw.arg is None for kw in node.keywords):
+        return None, False
+    mode = None
+    if len(args) >= 2:
+        m = args[1]
+        if isinstance(m, ast.Constant) and isinstance(m.value, str):
+            mode = m.value
+        else:
+            return None, False
+    elif len(args) == 1:
+        mode = "r"
+    for kw in node.keywords:
+        if kw.arg == "mode":
+            v = kw.value
+            if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                mode = v.value
+            else:
+                return None, False
+    has_encoding = any(kw.arg == "encoding" for kw in node.keywords)
+    if not has_encoding and len(args) >= 4:
+        if isinstance(args[3], ast.Constant):
+            has_encoding = True
+        else:
+            return None, False
+    return mode, has_encoding
+
+
 def review_source(path: str, source: str) -> list[Finding]:
     findings: list[Finding] = []
     try:
@@ -78,13 +110,8 @@ def review_source(path: str, source: str) -> list[Finding]:
         if isinstance(node, ast.Call):
             fname = _func_name(node.func)
             if fname == "open":
-                has_encoding = any(kw.arg == "encoding" for kw in node.keywords)
-                mode = ""
-                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
-                    mode = node.args[1].value
-                elif len(node.args) == 1:
-                    mode = "r"
-                if not has_encoding and "b" not in mode:
+                mode, has_encoding = _open_mode_and_encoding(node)
+                if mode is not None and not has_encoding and "b" not in mode:
                     findings.append(Finding(path, node.lineno, "media", "open-encoding",
                                             "open() senza encoding esplicito",
                                             'aggiungi `encoding="utf-8"`'))
@@ -116,32 +143,37 @@ def apply_safe_fixes(source: str) -> tuple[str, list[str]]:
         offsets.append(offsets[-1] + len(line))
 
     def pos(lineno: int, col: int) -> int:
-        return offsets[lineno - 1] + col
+        byte_line = lines[lineno - 1].encode("utf-8")
+        char_col = len(byte_line[:col].decode("utf-8", errors="ignore"))
+        return offsets[lineno - 1] + char_col
 
     edits: list[tuple[int, int, str]] = []
     notes: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler) and node.type is None:
-            start = pos(node.lineno, node.col_offset)
-            edits.append((start, start + len("except:"), "except Exception:"))
+            start = pos(node.lineno, node.col_offset) + len("except")
+            edits.append((start, start, " Exception"))
             notes.append(f"riga {node.lineno}: `except:` -> `except Exception:`")
         if isinstance(node, ast.Call) and _func_name(node.func) == "open" \
-                and not any(kw.arg == "encoding" for kw in node.keywords) \
                 and node.end_lineno is not None and node.end_col_offset is not None:
-            mode = ""
-            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
-                mode = node.args[1].value
-            elif len(node.args) == 1:
-                mode = "r"
-            if "b" not in mode:
+            mode, has_encoding = _open_mode_and_encoding(node)
+            if mode is not None and not has_encoding and "b" not in mode:
                 insert_at = pos(node.end_lineno, node.end_col_offset) - 1
-                edits.append((insert_at, insert_at, ', encoding="utf-8"'))
+                j = insert_at - 1
+                while j >= 0 and source[j] in " \t\r\n":
+                    j -= 1
+                sep = "" if j >= 0 and source[j] == "," else ", "
+                edits.append((insert_at, insert_at, sep + 'encoding="utf-8"'))
                 notes.append(f'riga {node.lineno}: aggiunto `encoding="utf-8"` a open()')
     if not edits:
         return source, []
     out = source
     for start, end, text in sorted(edits, key=lambda e: e[0], reverse=True):
         out = out[:start] + text + out[end:]
+    try:
+        ast.parse(out)
+    except SyntaxError:
+        return source, []
     return out, notes
 
 
@@ -149,25 +181,29 @@ class ReviewCapability:
     name = "review"
 
     def run(self, request: str, files: dict[str, str], backend, **kwargs) -> Delivery:
+        findings: list[Finding] = []
+        for path, source in files.items():
+            findings.extend(review_source(path, source))
+        counts: dict[str, int] = {}
+        for f in findings:
+            counts[f.severity] = counts.get(f.severity, 0) + 1
         if getattr(backend, "supports_llm", False):
             user = "File da revisionare:\n\n"
             user += "\n\n".join(f"### {p}\n```python\n{s}\n```" for p, s in files.items())
             if request.strip():
                 user += f"\n\nNote dell'utente: {request}"
-            return parse_llm_delivery(backend.complete(PERSONA + "\n" + REVIEW_TASK, user), "python")
+            d = parse_llm_delivery(backend.complete(PERSONA + "\n" + REVIEW_TASK, user), "python")
+            d.meta["alta"] = counts.get("alta", 0)
+            d.meta["totale"] = len(findings)
+            return d
 
-        findings: list[Finding] = []
         fixed: dict[str, tuple[str, list[str]]] = {}
         for path, source in files.items():
-            findings.extend(review_source(path, source))
             new_source, notes = apply_safe_fixes(source)
             if notes:
                 fixed[path] = (new_source, notes)
         order = {"alta": 0, "media": 1, "bassa": 2}
         findings.sort(key=lambda f: (order.get(f.severity, 3), f.file, f.line))
-        counts: dict[str, int] = {}
-        for f in findings:
-            counts[f.severity] = counts.get(f.severity, 0) + 1
         sintesi = [
             f"Revisione di {len(files)} file: {len(findings)} segnalazioni "
             f"({counts.get('alta', 0)} alta, {counts.get('media', 0)} media, {counts.get('bassa', 0)} bassa)."

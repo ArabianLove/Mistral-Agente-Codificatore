@@ -58,9 +58,12 @@ def parse_traceback(text: str) -> TracebackInfo:
             exc_type = last
     file, line = frames[-1] if frames else (None, None)
     source_line = None
-    if file and line and os.path.exists(file):
-        with open(file, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
+    if file and line and os.path.isfile(file):
+        try:
+            with open(file, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = []
         if 1 <= line <= len(lines):
             source_line = lines[line - 1].strip()
     return TracebackInfo(exc_type, msg, file, line, source_line, frames)
