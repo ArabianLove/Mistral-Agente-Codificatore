@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import html
+import json
+import re
+
 from ..delivery import Delivery, extract_files_from_markdown, parse_llm_delivery
 from ..prompts import CREATE_TASK, PERSONA
 
 HINTS = [
-    ("html", ["html", "pagina", "frontend", "landing", "sito"]),
-    ("javascript", ["javascript", "nodejs", "node ", "vanilla js"]),
-    ("python", ["python", "script", "cli", "api", "flask", "fastapi", "django", "bot", "automazione", "csv", "json"]),
+    ("html", [r"\bhtml\b", r"\bpagina\b", r"\bfrontend\b", r"\blanding\b", r"\bsito\b"]),
+    ("javascript", [r"\bjavascript\b", r"\bnodejs\b", r"\bnode\b", r"\bvanilla js\b"]),
+    ("python", [r"\bpython\b", r"\bscript\b", r"\bcli\b", r"\bapi\b", r"\bfastapi\b", r"\bflask\b", r"\bdjango\b", r"\bbot\b", r"\bautomazione\b", r"\bcsv\b", r"\bjson\b"]),
 ]
+API_HINT = re.compile(r"(?i)\b(api|fastapi|flask|rest)\b")
 
 EXT_LANG = {".py": "python", ".html": "html", ".js": "javascript", ".md": "markdown", ".txt": "text"}
 
 
 def detect_language(request: str) -> str:
     r = request.lower()
-    for lang, keys in HINTS:
-        if any(k in r for k in keys):
+    for lang, patterns in HINTS:
+        if any(re.search(p, r) for p in patterns):
             return lang
     return "python"
 
@@ -30,7 +35,7 @@ def _title(description: str, limit: int = 60) -> str:
 def scaffold_python(description: str) -> dict[str, str]:
     title = _title(description, 100)
     main_py = f'''#!/usr/bin/env python3
-"""{title}."""
+{title!r}
 
 import argparse
 import logging
@@ -38,9 +43,11 @@ import sys
 
 logger = logging.getLogger(__name__)
 
+TITLE = {title!r}
+
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description={title!r})
+    parser = argparse.ArgumentParser(description=TITLE)
     parser.add_argument("--verbose", "-v", action="store_true", help="log dettagliato")
     return parser.parse_args(argv)
 
@@ -52,7 +59,7 @@ def main(argv=None):
         format="%(levelname)s %(name)s: %(message)s",
     )
     try:
-        logger.info("avvio: {title}")
+        logger.info("avvio: %s", TITLE)
         return 0
     except Exception:
         logger.exception("errore non gestito")
@@ -67,11 +74,13 @@ if __name__ == "__main__":
 
 def scaffold_python_api(description: str) -> dict[str, str]:
     title = _title(description, 80)
-    main_py = f'''"""API - {title}."""
+    main_py = f'''"""API di esempio."""
 
 from fastapi import FastAPI
 
-app = FastAPI(title={title!r})
+TITLE = {title!r}
+
+app = FastAPI(title=TITLE)
 
 
 @app.get("/health")
@@ -81,13 +90,13 @@ def health():
 
 @app.get("/")
 def root():
-    return {{"message": {title!r}}}
+    return {{"message": TITLE}}
 '''
     return {"main.py": main_py, "requirements.txt": "fastapi\nuvicorn[standard]\n"}
 
 
 def scaffold_html(description: str) -> dict[str, str]:
-    title = _title(description)
+    title = html.escape(_title(description))
     return {
         "index.html": f"""<!DOCTYPE html>
 <html lang="it">
@@ -105,7 +114,7 @@ def scaffold_html(description: str) -> dict[str, str]:
 
 
 def scaffold_javascript(description: str) -> dict[str, str]:
-    return {"index.js": '"use strict";\n\nfunction main() {\n  console.log("' + _title(description) + '");\n}\n\nmain();\n'}
+    return {"index.js": '"use strict";\n\nfunction main() {\n  console.log(' + json.dumps(_title(description)) + ');\n}\n\nmain();\n'}
 
 
 def _lang_for(name: str) -> str:
@@ -132,7 +141,7 @@ class CreateCapability:
             generated = scaffold_html(desc)
         elif language == "javascript":
             generated = scaffold_javascript(desc)
-        elif any(k in low for k in ("api", "fastapi", "flask", "rest")):
+        elif API_HINT.search(low):
             generated = scaffold_python_api(desc)
         else:
             generated = scaffold_python(desc)

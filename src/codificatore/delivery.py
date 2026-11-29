@@ -53,18 +53,24 @@ def parse_llm_delivery(text: str, linguaggio: str = "") -> Delivery:
     sections: dict[str, list[str]] = {"sintesi": [], "codice": [], "esecuzione": [], "limiti": []}
     mapping = {"sintesi": "sintesi", "codice": "codice", "eseguirlo": "esecuzione", "limiti": "limiti"}
     current = "sintesi"
+    in_fence = False
     for line in text.splitlines():
-        if line.strip().startswith("#"):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            sections[current].append(line)
+            continue
+        if not in_fence and stripped.startswith("#"):
             m = _SECTION_RE.search(line)
             if m:
                 current = mapping[m.group(1).lower()]
                 continue
         sections[current].append(line)
     codice = "\n".join(sections["codice"]).strip()
-    fence = _FENCE_RE.search(codice)
-    if fence:
-        linguaggio = linguaggio or fence.group("lang")
-        codice = fence.group("body").strip()
+    if not linguaggio:
+        fence = _FENCE_RE.search(codice)
+        if fence:
+            linguaggio = fence.group("lang")
     return Delivery(
         sintesi=_bullets(sections["sintesi"]),
         codice=codice,

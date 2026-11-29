@@ -37,6 +37,12 @@ class ParseTest(unittest.TestCase):
         info = parse_traceback("Traceback...\nStopIteration")
         self.assertEqual(info.exception_type, "StopIteration")
 
+    def test_traceback_pointing_to_directory_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as td:
+            info = parse_traceback(f'Traceback\n  File "{td}", line 1, in <module>\nKeyError: \'x\'')
+            self.assertIsNone(info.source_line)
+            self.assertEqual(info.exception_type, "KeyError")
+
 
 class CapabilityTest(unittest.TestCase):
     def test_offline_delivery(self):

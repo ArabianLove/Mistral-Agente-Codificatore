@@ -41,6 +41,24 @@ class ParseTest(unittest.TestCase):
         self.assertIn("rilancia", d.esecuzione[0])
         self.assertIn("euristica", d.limiti[0])
 
+    def test_headings_inside_fence_stay_in_code(self):
+        text = (
+            "## 1. Sintesi\n- ok\n\n## 2. Codice completo\n```python\n# codice\n# limiti\nx = 1\n```\n\n"
+            "## 3. Come eseguirlo\n- run\n\n## 4. Limiti noti\n- none\n"
+        )
+        d = parse_llm_delivery(text)
+        self.assertIn("# limiti", d.codice)
+        self.assertIn("x = 1", d.codice)
+        self.assertEqual(d.esecuzione, ["run"])
+        self.assertEqual(d.limiti, ["none"])
+
+    def test_multi_file_markdown_preserved(self):
+        text = "## 2. Codice completo\n### main.py\n```python\nprint(1)\n```\n\n### README.md\n```md\n# x\n```\n"
+        d = parse_llm_delivery(text)
+        files = extract_files_from_markdown(d.codice)
+        self.assertEqual(files["main.py"], "print(1)\n")
+        self.assertEqual(files["README.md"], "# x\n")
+
     def test_extract_files(self):
         md = "### main.py\n```python\nprint(1)\n```\n\n### README.md\n```md\n# x\n```"
         files = extract_files_from_markdown(md)
