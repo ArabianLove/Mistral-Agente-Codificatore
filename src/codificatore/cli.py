@@ -23,7 +23,7 @@ def _read_file(path: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codificatore",
-        description="Codificatore: agente di sviluppo che crea, debugga e revisiona codice.",
+        description="Codificatore: agente di sviluppo che codifica, revisiona e debugga codice.",
     )
     parser.add_argument(
         "--backend",

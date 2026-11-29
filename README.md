@@ -1,7 +1,7 @@
 # Mistral-Agente-Codificatore
 
 
-Agente di sviluppo software in italiano che **crea** codice da zero, **debugga** errori con analisi della causa radice e **revisiona** il codice altrui (bug, sicurezza, performance, leggibilità), consegnando sempre in 4 sezioni: sintesi, codice completo, come eseguirlo, limiti noti.
+Agente di sviluppo software in italiano che **codifica** da zero, **revisiona** il codice altrui (bug, sicurezza, performance, leggibilità) e **debugga** errori con analisi della causa radice, consegnando sempre in 4 sezioni: sintesi, codice completo, come eseguirlo, limiti noti.
 
 ## Installazione
 
