@@ -1,0 +1,21 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unittest suite
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+      - name: Smoke test CLI
+        run: |
+          PYTHONPATH=src python3 -m codificatore --backend offline backend
+          PYTHONPATH=src python3 -m codificatore --backend offline create "script python di smoke test" -o /tmp/smoke
+          python3 /tmp/smoke/main.py
